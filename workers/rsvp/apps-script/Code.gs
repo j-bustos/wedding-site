@@ -9,6 +9,10 @@
  *   tab to the Worker so the site's guest list matches the sheet. Pushes only
  *   happen from the menu, never on edit or on a timer, so a half-typed name
  *   cannot reach the live site. RSVP responses are never changed by a push.
+ * - Preview seating push / Push seating to site: sends the "Seating Tables"
+ *   and "Seating Chart" tabs to the Worker for thebustos2026.com/seating.
+ *   Menu only, like the guest list push. Replaces the site's seating chart
+ *   and nothing else; RSVP responses are never changed.
  *
  * Setup (one-time):
  * 1. In Apps Script: Project Settings (gear icon) → Script Properties → Add script property
@@ -39,6 +43,8 @@ const SITE_EXPORT_FIELDS = [
   'plus_one_of_guest_name',
   'sheet_guest_id',
 ];
+const SEATING_TABLES_TAB = 'Seating Tables';
+const SEATING_CHART_TAB = 'Seating Chart';
 
 function onOpen() {
   SpreadsheetApp.getUi()
@@ -48,6 +54,9 @@ function onOpen() {
     .addSeparator()
     .addItem('Preview push to site', 'previewPushToSite')
     .addItem('Push guest list to site', 'pushGuestListToSite')
+    .addSeparator()
+    .addItem('Preview seating push', 'previewSeatingPush')
+    .addItem('Push seating to site', 'pushSeatingToSite')
     .addToUi();
 }
 
@@ -274,6 +283,168 @@ function showText_(title, text) {
       '</pre>'
   ).setWidth(620).setHeight(440);
   SpreadsheetApp.getUi().showModalDialog(html, title);
+}
+
+// --- Push seating to site ---
+
+/** Menu: dry run only. Shows what a seating push would change; writes nothing. */
+function previewSeatingPush() {
+  const result = pushSeatingToSite_(true);
+  if (result) showSeatingDiff_('Preview seating push (nothing was changed)', result);
+}
+
+/** Menu: dry run, confirm with the counts and warnings, then the real push. */
+function pushSeatingToSite() {
+  const ui = SpreadsheetApp.getUi();
+  const preview = pushSeatingToSite_(true);
+  if (!preview) return;
+
+  const answer = ui.alert(
+    'Push seating to site?',
+    summarizeSeating_(preview) + '\n\nThis replaces the seating chart on the site. RSVP responses are never changed. Push now?',
+    ui.ButtonSet.YES_NO
+  );
+  if (answer !== ui.Button.YES) return;
+
+  const result = pushSeatingToSite_(false);
+  if (result) showSeatingDiff_('Seating pushed to site.', result);
+}
+
+/**
+ * Reads Seating Tables and Seating Chart by header name and POSTs them to the
+ * Worker. Returns the diff, or null after showing an error dialog.
+ */
+function pushSeatingToSite_(dryRun) {
+  const ui = SpreadsheetApp.getUi();
+  const props = PropertiesService.getScriptProperties();
+  const token = props.getProperty('RSVP_ADMIN_TOKEN');
+  const apiBase = props.getProperty('RSVP_API_BASE');
+  if (!token || !apiBase) {
+    ui.alert('Missing script property RSVP_ADMIN_TOKEN or RSVP_API_BASE. See setup instructions in Code.gs.');
+    return null;
+  }
+
+  let tables;
+  let seats;
+  try {
+    tables = readTab_(SEATING_TABLES_TAB, ['Table #', 'Table Name', 'Capacity', 'Notes', 'Shape', 'X', 'Y']).map(r => ({
+      table_no: toNumber_(r['Table #']),
+      name: r['Table Name'],
+      capacity: r['Capacity'] === '' ? null : toNumber_(r['Capacity']),
+      shape: r['Shape'],
+      x: toNumber_(r['X']),
+      y: toNumber_(r['Y']),
+      notes: r['Notes'],
+    }));
+    // The couple's own seats stay off the site. The Sweetheart table itself
+    // is still sent above so the map can draw it.
+    seats = readTab_(SEATING_CHART_TAB, ['Guest Key', 'Guest Name', 'Table #', 'Table Name', 'Household ID'])
+      .filter(r => r['Table Name'] !== 'Sweetheart')
+      .map(r => ({
+      sheet_guest_id: r['Guest Key'],
+      display_name: r['Guest Name'],
+      // Sent as "HH067"; the Worker checks the format and stores 67.
+      household_id: r['Household ID'].toUpperCase(),
+      table_no: toNumber_(r['Table #']),
+    }));
+  } catch (e) {
+    ui.alert('Could not read the seating tabs', e.message, ui.ButtonSet.OK);
+    return null;
+  }
+
+  const response = UrlFetchApp.fetch(apiBase.replace(/\/$/, '') + '/api/admin/sync-seating', {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + token },
+    payload: JSON.stringify({ dryRun: dryRun, tables: tables, seats: seats }),
+    muteHttpExceptions: true,
+    followRedirects: true,
+  });
+
+  const code = response.getResponseCode();
+  let body = null;
+  try {
+    body = JSON.parse(response.getContentText());
+  } catch (e) {
+    // Fall through to the generic error below.
+  }
+
+  if (code === 401 || code === 403) {
+    ui.alert('Auth failed (' + code + '). Check the RSVP_ADMIN_TOKEN script property.');
+    return null;
+  }
+  if (body && body.errors && body.errors.length) {
+    showText_(
+      'Seating tabs have problems. Nothing was pushed.',
+      'Fix these in the sheet, then try again:\n\n- ' + body.errors.join('\n- ')
+    );
+    return null;
+  }
+  if (code !== 200 || !body) {
+    ui.alert('Unexpected response ' + code + ' from Worker', response.getContentText().substring(0, 500), ui.ButtonSet.OK);
+    return null;
+  }
+  return body;
+}
+
+/**
+ * Reads a tab with its header in row 1 and returns one object per non-blank
+ * row, keyed by the given column names (display values, trimmed).
+ */
+function readTab_(tabName, columns) {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(tabName);
+  if (!sheet) throw new Error('Tab not found: "' + tabName + '"');
+  const values = sheet.getDataRange().getDisplayValues();
+  const header = values[0].map(h => String(h).trim());
+  const index = {};
+  columns.forEach(c => {
+    index[c] = header.indexOf(c);
+    if (index[c] === -1) throw new Error('Missing column "' + c + '" in row 1 of ' + tabName);
+  });
+  return values
+    .slice(1)
+    .map(r => {
+      const row = {};
+      columns.forEach(c => (row[c] = String(r[index[c]]).trim()));
+      return row;
+    })
+    .filter(row => columns.some(c => row[c] !== ''));
+}
+
+/** "1,234.5" -> 1234.5; blank or junk -> the raw text, so the Worker names the bad cell. */
+function toNumber_(s) {
+  const n = Number(String(s).replace(/,/g, ''));
+  return s === '' || isNaN(n) ? s : n;
+}
+
+function summarizeSeating_(d) {
+  return [
+    'Tables: ' + d.tables + ' (' + d.tablesChanged.length + ' changed)',
+    'Seated guests: ' + d.seats,
+    'Seats added: ' + d.seatsAdded.length,
+    'Seats moved: ' + d.seatsMoved.length,
+    'Seats removed: ' + d.seatsRemoved.length,
+    'Names changed: ' + d.renamed.length,
+    '',
+    'Warnings (these do not block the push):',
+    'Tables over capacity: ' + d.overCapacity.length,
+    'Attending guests with no seat: ' + d.attendingWithoutSeat.length,
+  ].join('\n');
+}
+
+function showSeatingDiff_(title, d) {
+  const lines = [summarizeSeating_(d)];
+  const section = (name, items, fmt) => {
+    if (items.length) lines.push('', name + ':', ...items.map(i => '  ' + fmt(i)));
+  };
+  section('Tables over capacity', d.overCapacity, t => t.table + ': ' + t.seated + ' seated, capacity ' + t.capacity);
+  section('Attending guests with no seat', d.attendingWithoutSeat, g => (g.sheetGuestId || 'no sheet id') + ' ' + g.name);
+  section('Tables changed', d.tablesChanged, t => t.name + ': ' + t.change);
+  section('Seats moved', d.seatsMoved, s => s.sheetGuestId + ' ' + s.name + ': ' + s.from + ' -> ' + s.to);
+  section('Seats removed', d.seatsRemoved, s => s.sheetGuestId + ' ' + s.name + ' (was at ' + s.table + ')');
+  section('Names changed', d.renamed, s => s.sheetGuestId + ' "' + s.from + '" -> "' + s.to + '"');
+  section('Seats added', d.seatsAdded, s => s.sheetGuestId + ' ' + s.name + ' -> ' + s.table);
+  showText_(title, lines.join('\n'));
 }
 
 // --- RSVP pull helpers ---

@@ -5,6 +5,8 @@ import { handleLookup } from './routes/lookup';
 import { handleRsvp } from './routes/rsvp';
 import { handleAdminExport } from './routes/admin-export';
 import { handleSyncGuests } from './routes/sync-guests';
+import { handleSyncSeating } from './routes/sync-seating';
+import { handleSeat } from './routes/seat';
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -28,6 +30,12 @@ export default {
       }
       if (url.pathname === '/api/admin/sync-guests' && request.method === 'POST') {
         return await handleSyncGuests(request, env);
+      }
+      if (url.pathname === '/api/admin/sync-seating' && request.method === 'POST') {
+        return await handleSyncSeating(request, env);
+      }
+      if (url.pathname === '/api/seat' && request.method === 'GET') {
+        return await handleSeat(request, env, cors);
       }
       return jsonError(404, 'Not found', 'NOT_FOUND', cors);
     } catch (err) {

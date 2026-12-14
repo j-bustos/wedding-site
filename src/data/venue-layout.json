@@ -1,0 +1,33 @@
+{
+  "room": {"w": 800, "h": 1000},
+  "items": [
+    {"h": 112, "id": "restrooms", "label": "RESTROOMS", "type": "restrooms", "w": 88, "x": 10, "y": 10},
+    {"fs": 15, "h": 188, "id": "stairs", "label": "STAIRS", "type": "stairs", "w": 78, "x": 110, "y": 10},
+    {"fs": 30, "h": 100, "id": "stage", "label": "STAGE / DJ", "type": "box", "w": 313, "x": 260, "y": 10},
+    {"fs": 20, "h": 56, "id": "snack", "label": "SNACK BAR", "type": "box", "w": 150, "x": 641, "y": 7},
+    {"fs": 15, "h": 120, "id": "bar", "label": "OPEN BAR", "type": "box", "w": 44, "x": 748, "y": 79},
+    {"ends": 2, "fs": 30, "h": 255, "id": "vip2", "num": "2", "side": 8, "type": "long", "w": 61, "x": 240, "y": 470},
+    {"ends": 2, "fs": 30, "h": 250, "id": "vip1", "num": "1", "side": 8, "type": "long", "w": 60, "x": 500, "y": 470},
+    {"chairs": 10, "fs": 30, "id": "t3", "num": "3", "type": "round", "x": 650, "y": 800},
+    {"chairs": 10, "fs": 30, "id": "t5", "num": "5", "type": "round", "x": 740, "y": 700},
+    {"chairs": 10, "fs": 30, "id": "t7", "num": "7", "type": "round", "x": 650, "y": 600},
+    {"chairs": 10, "fs": 30, "id": "t9", "num": "9", "type": "round", "x": 740, "y": 500},
+    {"chairs": 10, "fs": 30, "id": "t11", "num": "11", "type": "round", "x": 650, "y": 400},
+    {"chairs": 10, "fs": 30, "id": "t13", "num": "13", "type": "round", "x": 740, "y": 290},
+    {"chairs": 10, "fs": 30, "id": "t4", "num": "4", "type": "round", "x": 150, "y": 800},
+    {"chairs": 10, "fs": 30, "id": "t6", "num": "6", "type": "round", "x": 60, "y": 700},
+    {"chairs": 10, "fs": 30, "id": "t8", "num": "8", "type": "round", "x": 150, "y": 600},
+    {"chairs": 10, "fs": 30, "id": "t10", "num": "10", "type": "round", "x": 60, "y": 500},
+    {"chairs": 10, "fs": 30, "id": "t12", "num": "12", "type": "round", "x": 150, "y": 400},
+    {"chairs": 10, "fs": 30, "id": "t14", "num": "14", "type": "round", "x": 60, "y": 290},
+    {"h": 40, "id": "sweet", "label": "SWEETHEART", "type": "sweet", "w": 155, "x": 348, "y": 848},
+    {"h": 76, "id": "foyer", "type": "foyer", "w": 392, "x": 228, "y": 924},
+    {"h": 18, "id": "welcome", "label": "WELCOME TABLE", "type": "box", "w": 132, "x": 364, "y": 932},
+    {"id": "foyerLabel", "label": "FOYER", "type": "text", "x": 560, "y": 968},
+    {"id": "arrowL", "rot": 0, "type": "arrow", "x": 215, "y": 976},
+    {"id": "arrowR", "rot": 180, "type": "arrow", "x": 633, "y": 976},
+    {"id": "you", "label": "YOU ARE HERE", "type": "you", "x": 423, "y": 968},
+    {"h": 148, "id": "photo", "label": "PHOTO BOOTH", "type": "photo", "w": 80, "x": 712, "y": 848},
+    {"id": "entrance", "label": "ENTRANCE", "type": "entrance", "x": 424, "y": 1030}
+  ]
+}

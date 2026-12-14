@@ -1,0 +1,423 @@
+---
+// Guest-facing "Find your seat" page, reached from the QR code at the
+// reception entrance. Standalone on purpose: no site nav, banner or sticky
+// RSVP button, and not linked from anywhere. Data comes from the Worker's
+// GET /api/seat; the room drawing comes from src/lib/venue-map.js.
+import { RSVP_API_BASE, PHOTO_SHARE_URL } from '../site.config';
+import '@fontsource/pinyon-script/latin-400.css';
+import '@fontsource/cormorant-garamond/latin-400-italic.css';
+import '@fontsource/cormorant-garamond/latin-600-italic.css';
+import '@fontsource/jost/latin-400.css';
+import '@fontsource/jost/latin-500.css';
+import '@fontsource/jost/latin-600.css'; // venue-map.js labels
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+// `npm run dev` talks to `wrangler dev --env dev` on its default port.
+const apiBase = import.meta.env.DEV ? 'http://localhost:8787' : RSVP_API_BASE;
+---
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <meta name="theme-color" content="#f0e6c8" />
+  <title>Find your seat · The Bustos</title>
+  <link rel="icon" type="image/png" href={`${base}/favicon.png`} />
+  <link rel="apple-touch-icon" href={`${base}/apple-touch-icon.png`} />
+</head>
+<body>
+  <header class="seat-header">
+    <p class="seat-mono">G &amp; J</p>
+    <p class="seat-script">The Bustos</p>
+    <p class="seat-date">December 18, 2026</p>
+  </header>
+
+  <main id="seating" data-api-base={apiBase}>
+    <!-- Search -->
+    <section data-view="search">
+      <h1 class="seat-h" tabindex="-1">Find your seat</h1>
+      <p class="seat-lede">Welcome! Type your name and we will show you to your table.</p>
+      <form id="seatForm" novalidate>
+        <label class="seat-label" for="seatQuery">First or last name</label>
+        <input
+          id="seatQuery"
+          name="q"
+          type="text"
+          autocomplete="off"
+          autocapitalize="words"
+          autocorrect="off"
+          spellcheck="false"
+          enterkeyhint="search"
+          aria-describedby="seatHint seatFormMsg"
+          required
+        />
+        <p id="seatFormMsg" class="seat-msg" role="alert"></p>
+        <button class="seat-btn" type="submit">Find my table</button>
+      </form>
+      <p id="seatHint" class="seat-hint">Nicknames work too, like Lupe or Chuy.</p>
+      <p class="seat-foot">Having trouble? Your name is also on the seating chart at the entrance.</p>
+    </section>
+
+    <!-- Several households -->
+    <section data-view="choose" hidden>
+      <h1 class="seat-h" tabindex="-1">Which party is yours?</h1>
+      <p class="seat-lede" id="chooseCount"></p>
+      <ul class="seat-choices" id="chooseList" role="list"></ul>
+      <button class="seat-link" type="button" data-action="again">Search again</button>
+    </section>
+
+    <!-- Result -->
+    <section data-view="result" hidden>
+      <p class="seat-eyebrow">Welcome</p>
+      <h1 class="seat-h seat-names" tabindex="-1" id="resultNames"></h1>
+      <p class="seat-household" id="resultLabel"></p>
+      <div id="resultTables"></div>
+      {PHOTO_SHARE_URL && (
+        <a class="seat-btn" href={PHOTO_SHARE_URL} target="_blank" rel="noopener noreferrer">Share your photos</a>
+      )}
+      <button class="seat-link" type="button" data-action="again">Not you? Search again</button>
+    </section>
+
+    <!-- No match -->
+    <section data-view="none" hidden>
+      <h1 class="seat-h" tabindex="-1" id="noneHeading"></h1>
+      <p class="seat-lede">Try your last name or the name on your invitation. A coordinator at the entrance can also help.</p>
+      <button class="seat-btn" type="button" data-action="again">Search again</button>
+    </section>
+
+    <!-- Before / after the seating window -->
+    <section data-view="closed" hidden>
+      <h1 class="seat-h" tabindex="-1">Seating opens on the wedding day</h1>
+      <p class="seat-lede">Check back on December 18, or find your table on the seating chart at the entrance.</p>
+    </section>
+
+    <!-- Network error / rate limit -->
+    <section data-view="error" hidden>
+      <h1 class="seat-h" tabindex="-1">Something went wrong</h1>
+      <p class="seat-lede" id="errorMsg" role="alert"></p>
+      <button class="seat-btn" type="button" data-action="retry">Try again</button>
+      <p class="seat-foot">Your name is also on the seating chart at the entrance.</p>
+    </section>
+
+    <template id="tableCardTpl">
+      <article class="seat-card">
+        <p class="seat-card-who" hidden></p>
+        <p class="seat-card-kicker">You&rsquo;re seated at</p>
+        <p class="seat-table-name"></p>
+        <p class="seat-where" hidden></p>
+        <svg class="venue-map" role="img"></svg>
+        <div class="seat-mates" hidden>
+          <h2 class="seat-mates-h">Also at your table</h2>
+          <ul role="list"></ul>
+        </div>
+      </article>
+    </template>
+  </main>
+
+  <script>
+    import layout from '../data/venue-layout.json';
+    import { renderVenueMap, describeTable } from '../lib/venue-map.js';
+
+    type Table = { name: string; number: number; tablemates: string[] };
+    type Household = { label: string; members: { name: string; table: string }[]; tables: Table[] };
+    type SeatResponse =
+      | { status: 'found'; households: Household[] }
+      | { status: 'none' | 'too_many' | 'closed' }
+      | { status: 'rate_limited'; message: string };
+
+    const root = document.getElementById('seating')!;
+    const apiBase = root.dataset.apiBase!;
+    const form = document.getElementById('seatForm') as HTMLFormElement;
+    const input = document.getElementById('seatQuery') as HTMLInputElement;
+    const formMsg = document.getElementById('seatFormMsg')!;
+    const submitBtn = form.querySelector('button')!;
+    const views = root.querySelectorAll<HTMLElement>('[data-view]');
+    let lastQuery = '';
+
+    function show(name: string) {
+      views.forEach((v) => (v.hidden = v.dataset.view !== name));
+      window.scrollTo(0, 0);
+      root.querySelector<HTMLElement>(`[data-view="${name}"] .seat-h`)?.focus();
+    }
+
+    // "Dr. Maria Camacho" -> "Maria"; "Guest of Rebecca Gonzalez" -> "Guest".
+    function firstName(name: string) {
+      if (/^guest of\b/i.test(name)) return 'Guest';
+      const parts = name.split(/\s+/).filter(Boolean);
+      while (parts.length > 1 && /^(dr|mr|mrs|ms|miss|sr|sra|srta)\.?$/i.test(parts[0])) parts.shift();
+      return parts[0] ?? name;
+    }
+    function joinNames(names: string[]) {
+      return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]}`;
+    }
+    const firstNames = (members: { name: string }[]) => joinNames(members.map((m) => firstName(m.name)));
+
+    async function search(q: string) {
+      lastQuery = q;
+      submitBtn.disabled = true;
+      formMsg.textContent = '';
+      let res: Response;
+      let body: SeatResponse;
+      try {
+        res = await fetch(`${apiBase}/api/seat?q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(15000) });
+        body = await res.json();
+      } catch {
+        return showError('We couldn’t reach the seating list. Check your signal and try again.');
+      } finally {
+        submitBtn.disabled = false;
+      }
+      if (res.status === 429 && body.status === 'rate_limited') return showError(body.message);
+      if (!res.ok) return showError('We couldn’t look that up just now. Please try again.');
+
+      if (body.status === 'closed') return show('closed');
+      if (body.status === 'too_many') {
+        show('search');
+        formMsg.textContent = 'That matches a lot of guests. Please type a few more letters of your name.';
+        input.focus();
+        return;
+      }
+      if (body.status === 'none') {
+        document.getElementById('noneHeading')!.textContent = `We couldn’t find “${q}”`;
+        return show('none');
+      }
+      if (body.status !== 'found') return showError('We couldn’t look that up just now. Please try again.');
+      if (body.households.length === 1) return showResult(body.households[0]);
+      showChoices(q, body.households);
+    }
+
+    function showError(message: string) {
+      document.getElementById('errorMsg')!.textContent = message;
+      show('error');
+    }
+
+    function showChoices(q: string, households: Household[]) {
+      document.getElementById('chooseCount')!.textContent = `We found ${households.length} matches for “${q}”.`;
+      const list = document.getElementById('chooseList')!;
+      list.replaceChildren(
+        ...households.map((h) => {
+          const li = document.createElement('li');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'seat-choice';
+          const label = document.createElement('span');
+          label.className = 'seat-choice-label';
+          label.textContent = h.label;
+          const names = document.createElement('span');
+          names.className = 'seat-choice-names';
+          names.textContent = firstNames(h.members);
+          btn.append(label, names);
+          btn.addEventListener('click', () => showResult(h));
+          li.append(btn);
+          return li;
+        })
+      );
+      show('choose');
+    }
+
+    function showResult(h: Household) {
+      document.getElementById('resultNames')!.textContent = firstNames(h.members);
+      document.getElementById('resultLabel')!.textContent = h.label;
+      const split = h.tables.length > 1;
+      const tpl = document.getElementById('tableCardTpl') as HTMLTemplateElement;
+      document.getElementById('resultTables')!.replaceChildren(
+        ...h.tables.map((t) => {
+          const card = tpl.content.firstElementChild!.cloneNode(true) as HTMLElement;
+          if (split) {
+            const who = card.querySelector<HTMLElement>('.seat-card-who')!;
+            who.textContent = firstNames(h.members.filter((m) => m.table === t.name));
+            who.hidden = false;
+          }
+          card.querySelector('.seat-table-name')!.textContent = t.name;
+          const where = describeTable(layout, t.name);
+          if (where) {
+            const el = card.querySelector<HTMLElement>('.seat-where')!;
+            el.textContent = where;
+            el.hidden = false;
+          }
+          const svg = card.querySelector('svg')!;
+          if (!renderVenueMap(svg, layout, t.name)) {
+            svg.remove();
+            console.warn(`[seating] venue-layout.json has no table matching "${t.name}"`);
+          }
+          if (t.tablemates.length) {
+            const mates = card.querySelector<HTMLElement>('.seat-mates')!;
+            mates.querySelector('ul')!.replaceChildren(
+              ...t.tablemates.map((n) => Object.assign(document.createElement('li'), { textContent: n }))
+            );
+            mates.hidden = false;
+          }
+          return card;
+        })
+      );
+      show('result');
+    }
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = input.value.trim();
+      if ((q.match(/\p{L}/gu) ?? []).length < 2) {
+        formMsg.textContent = 'Please type at least two letters of your name.';
+        input.focus();
+        return;
+      }
+      search(q);
+    });
+    root.querySelectorAll('[data-action="again"]').forEach((b) =>
+      b.addEventListener('click', () => {
+        show('search');
+        input.select();
+      })
+    );
+    root.querySelector('[data-action="retry"]')!.addEventListener('click', () => (lastQuery ? search(lastQuery) : show('search')));
+
+    // Show the closed screen up front instead of after someone types a name.
+    fetch(`${apiBase}/api/seat`, { signal: AbortSignal.timeout(10000) })
+      .then((r) => r.json())
+      .then((b) => b.status === 'closed' && show('closed'))
+      .catch(() => {});
+  </script>
+
+  <style is:global>
+    :root {
+      --juniper: #2E4636;
+      --cinnamon: #9C4F22;
+      --cream: #f0e6c8;
+      --paper: #fbf7ec;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      background: var(--cream);
+      color: var(--juniper);
+      font-family: 'Jost', system-ui, sans-serif;
+      font-size: 1rem;
+      line-height: 1.6;
+      text-align: center;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+      min-height: 100dvh;
+    }
+    [hidden] { display: none !important; }
+    :focus-visible { outline: 2px solid var(--cinnamon); outline-offset: 3px; }
+    .seat-h:focus { outline: none; }
+
+    .seat-header { padding: 1.75rem 1rem 0.5rem; }
+    .seat-mono { font-size: 0.75rem; letter-spacing: 0.3em; text-transform: uppercase; font-weight: 500; }
+    .seat-script { font-family: 'Pinyon Script', cursive; font-size: 2.75rem; line-height: 1.2; }
+    .seat-date { font-size: 0.8125rem; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.8; }
+
+    main { max-width: 30rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+    section { display: flex; flex-direction: column; gap: 1rem; }
+
+    .seat-h {
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      font-style: italic;
+      font-weight: 600;
+      font-size: 2rem;
+      line-height: 1.15;
+    }
+    .seat-lede { font-size: 1rem; }
+    .seat-eyebrow, .seat-card-kicker, .seat-label, .seat-mates-h {
+      font-size: 0.75rem;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      font-weight: 500;
+    }
+    .seat-eyebrow { margin-bottom: -0.75rem; }
+    .seat-names { font-size: 2.25rem; }
+    .seat-household { font-family: 'Cormorant Garamond', Georgia, serif; font-style: italic; font-size: 1.25rem; margin-top: -0.75rem; }
+
+    form { display: flex; flex-direction: column; gap: 0.5rem; text-align: left; }
+    input {
+      font: inherit;
+      font-size: 1.125rem; /* >= 16px so iOS Safari doesn't zoom on focus */
+      color: var(--juniper);
+      background: #fff;
+      border: 1px solid var(--juniper);
+      border-radius: 6px;
+      padding: 0.8rem 1rem;
+      width: 100%;
+    }
+    .seat-msg { color: var(--cinnamon); font-size: 0.9375rem; min-height: 0; }
+    .seat-msg:empty { display: none; }
+
+    .seat-btn {
+      display: block;
+      width: 100%;
+      min-height: 48px;
+      padding: 0.8rem 1rem;
+      border: 0;
+      border-radius: 6px;
+      background: var(--juniper);
+      color: var(--cream);
+      font-family: 'Jost', system-ui, sans-serif;
+      font-size: 1rem;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      text-align: center;
+      cursor: pointer;
+    }
+    .seat-btn:disabled { opacity: 0.6; cursor: progress; }
+    form .seat-btn { margin-top: 0.5rem; }
+    .seat-link {
+      background: none;
+      border: 0;
+      color: var(--juniper);
+      font: inherit;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      min-height: 44px;
+      cursor: pointer;
+    }
+    .seat-hint { font-size: 0.9375rem; opacity: 0.85; }
+    .seat-foot { font-size: 0.875rem; opacity: 0.75; margin-top: 1rem; }
+
+    .seat-choices { list-style: none; display: flex; flex-direction: column; gap: 0.75rem; }
+    .seat-choice {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 0.15rem;
+      padding: 1rem;
+      background: var(--paper);
+      border: 1px solid rgba(46, 70, 54, 0.3);
+      border-radius: 8px;
+      color: var(--juniper);
+      text-align: left;
+      cursor: pointer;
+    }
+    .seat-choice-label { font-family: 'Cormorant Garamond', Georgia, serif; font-style: italic; font-weight: 600; font-size: 1.375rem; }
+    .seat-choice-names { font-size: 0.9375rem; }
+
+    #resultTables { display: flex; flex-direction: column; gap: 1rem; }
+    .seat-card {
+      background: var(--paper);
+      border: 1px solid rgba(46, 70, 54, 0.25);
+      border-radius: 10px;
+      padding: 1.25rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+    .seat-card-who { font-family: 'Cormorant Garamond', Georgia, serif; font-style: italic; font-size: 1.25rem; }
+    .seat-table-name {
+      font-family: 'Cormorant Garamond', Georgia, serif;
+      font-style: italic;
+      font-weight: 600;
+      font-size: 3.25rem;
+      line-height: 1;
+      color: var(--cinnamon);
+    }
+    .seat-where { font-size: 0.9375rem; }
+    .venue-map { width: 100%; height: auto; display: block; background: #fff; border-radius: 6px; margin-top: 0.5rem; }
+    .seat-mates { margin-top: 0.75rem; }
+    .seat-mates ul { list-style: none; margin-top: 0.4rem; font-family: 'Cormorant Garamond', Georgia, serif; font-style: italic; font-size: 1.1875rem; line-height: 1.5; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+    }
+  </style>
+</body>
+</html>

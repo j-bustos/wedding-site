@@ -44,9 +44,9 @@ export const CONTACT_EMAIL = 'thebustos2026@gmail.com';
 // have one you're comfortable publishing on the site.
 export const CONTACT_PHONE: string | null = null;
 
-// TODO(owner): no shared photo album exists yet. The post-wedding "thank you"
-// hero state links here only when non-null.
-export const PHOTO_SHARE_URL: string | null = null;
+// Shared photo album. The post-wedding "thank you" hero state and the
+// /seating page's "Share your photos" button link here only when non-null.
+export const PHOTO_SHARE_URL: string | null = 'https://knipsmig.com/EUSqBj0r';
 
 // This is a gift link (CashApp), not a formal registry — the FAQ/Gifts
 // copy is worded accordingly.

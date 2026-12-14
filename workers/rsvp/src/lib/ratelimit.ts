@@ -16,10 +16,11 @@ export async function hashIp(ip: string, salt: string): Promise<string> {
 }
 
 /**
- * Sliding-window-ish rate limit backed by D1: max MAX_REQUESTS per ipHash per
- * WINDOW_MS. Returns false when the caller should be rejected with 429.
+ * Sliding-window-ish rate limit backed by D1: max `max` requests per key per
+ * `windowMs`. Returns false when the caller should be rejected with 429. Give
+ * each route its own key prefix so their buckets don't share counts.
  */
-export async function checkRateLimit(db: D1Database, ipHash: string): Promise<boolean> {
+export async function checkRateLimit(db: D1Database, ipHash: string, max = MAX_REQUESTS, windowMs = WINDOW_MS): Promise<boolean> {
   const now = Date.now();
   const row = await db
     .prepare('SELECT window_start, count FROM rate_limit_lookup WHERE ip_hash = ?')
@@ -34,7 +35,7 @@ export async function checkRateLimit(db: D1Database, ipHash: string): Promise<bo
     return true;
   }
 
-  if (now - row.window_start > WINDOW_MS) {
+  if (now - row.window_start > windowMs) {
     await db
       .prepare('UPDATE rate_limit_lookup SET window_start = ?, count = 1 WHERE ip_hash = ?')
       .bind(now, ipHash)
@@ -42,7 +43,7 @@ export async function checkRateLimit(db: D1Database, ipHash: string): Promise<bo
     return true;
   }
 
-  if (row.count >= MAX_REQUESTS) {
+  if (row.count >= max) {
     return false;
   }
 

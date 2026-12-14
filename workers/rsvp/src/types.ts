@@ -5,6 +5,8 @@ export interface Env {
   TURNSTILE_SECRET_KEY: string;
   ADMIN_TOKEN: string;
   IP_HASH_SALT: string;
+  SEATING_OPENS_AT: string;
+  SEATING_CLOSES_AT: string;
 }
 
 /** A response's attributed plus-one, nested under the sponsoring guest. */
